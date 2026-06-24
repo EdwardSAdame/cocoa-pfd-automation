@@ -1,7 +1,7 @@
 # main.py
 import sys
 import os
-import time  # 1. Added import for stability
+import time 
 
 # Robust path handling to ensure Python finds the 'src' folder
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
@@ -10,6 +10,8 @@ from config import EQUIPMENT_DATA, Y_SPACING
 from src.data_parser import process_equipment
 from src.cad_engine import get_cad_application, draw_equipment
 from src.topology import draw_connections
+from src.reporting import add_bom_table
+from src.mass_balance import validate_mass_balance
 from constants import X_SPACING
 
 def main():
@@ -22,36 +24,70 @@ def main():
     # 2. Clean the data
     data = process_equipment(EQUIPMENT_DATA)
     
-    # 3. Draw the process
+    # 3. Validate Mass Balance
+    validate_mass_balance(data)
+    
+    # 4. Draw the process
     try:
-        # Check if we have an active document
         if acad.ActiveDocument is None:
             print("CRITICAL: AutoCAD is open, but no active document (drawing) was found.")
             return
 
         ms = acad.ActiveDocument.ModelSpace
-        print(f"Drawing {len(data)} items...")
+        print(f"Drawing {len(data)} items using intelligent positioning...")
         
-        # Tracker for piping logic
-        positions_map = {} 
+        # Tracker for piping and positioning
+        id_to_pos = {} 
+        main_line_counter = 0
         
-        for i, item in enumerate(data):
-            # Calculate position: X moves linearly, Y is determined by the 'level'
+        for item in data:
             level = item.get('level', 0)
-            pos = (float(i * X_SPACING), float(level * Y_SPACING), 0.0)
+            item_id = item['id']
+            
+            # POSITIONAL LOGIC: Branch-Aware
+            if level == 0:
+                # Main line: Increment linearly
+                x = main_line_counter * X_SPACING
+                main_line_counter += 1
+            else:
+                # Branch: Find the Parent (machine that outputs to this one)
+                parent = next((p for p in data if item_id in p.get('outputs', [])), None)
+                
+                if parent and parent['id'] in id_to_pos:
+                    # Place relative to parent's X, plus a half-spacing offset
+                    x = id_to_pos[parent['id']][0] + (X_SPACING * 0.5)
+                else:
+                    # Fallback if parent not found
+                    x = main_line_counter * X_SPACING
+                    main_line_counter += 1
+            
+            y = float(level * Y_SPACING)
+            pos = (float(x), y, 0.0)
             
             # Draw the equipment
-            draw_equipment(ms, item['name'], item['power_val'], pos, item['type'])
+            draw_equipment(
+                ms, 
+                item['tag'], 
+                item['name'], 
+                item['power_val'], 
+                pos, 
+                item['type']
+            )
             
             # Store the position for the piping logic
-            positions_map[item['id']] = (pos[0], pos[1]) 
+            id_to_pos[item_id] = (x, y)
             
-            # 2. Add breathing room for AutoCAD to prevent 'Rejected' errors
-            time.sleep(0.1) 
+            # Increased sleep to 0.3s to allow AutoCAD COM to process commands
+            time.sleep(0.3) 
         
-        # 4. Draw the piping/connections
+        # 5. Draw the piping/connections
         print("Drawing piping network...")
-        draw_connections(ms, data, positions_map)
+        draw_connections(ms, data, id_to_pos)
+        
+        # 6. Draw the Bill of Materials Table
+        print("Adding Bill of Materials to drawing...")
+        # Position the table at (0, -3000) to ensure it stays below the deepest branch (-2)
+        add_bom_table(ms, data, 0.0, -3000.0)
             
         print("Process Flow Diagram generation complete.")
         

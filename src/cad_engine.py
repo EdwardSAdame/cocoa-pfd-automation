@@ -1,6 +1,15 @@
-﻿import win32com.client
+﻿# src/cad_engine.py
+import win32com.client
 import pythoncom
 from constants import TEXT_HEIGHT, LAYER_EQUIPMENT
+from src.symbols import draw_symbol
+
+def ensure_layer(doc, layer_name):
+    """Checks if a layer exists, if not, creates it."""
+    try:
+        doc.Layers.Item(layer_name)
+    except:
+        doc.Layers.Add(layer_name)
 
 def get_cad_application():
     try:
@@ -9,36 +18,33 @@ def get_cad_application():
         print(f"Error connecting to AutoCAD: {e}")
         return None
 
-def draw_equipment(model_space, name, power, position):
+def draw_equipment(model_space, name, power, position, symbol_type):
     x, y, z = position
+    doc = model_space.Application.ActiveDocument # Get doc reference
     
-    # 1. Draw the box
-    raw_points = [float(x), float(y), 
-                  float(x+500), float(y), 
-                  float(x+500), float(y+500), 
-                  float(x), float(y+500), 
-                  float(x), float(y)]
+    # Ensure layer exists
+    ensure_layer(doc, LAYER_EQUIPMENT)
     
+    # 1. Draw Symbol
     try:
-        points_array = win32com.client.VARIANT(pythoncom.VT_ARRAY | pythoncom.VT_R8, raw_points)
-        rect = model_space.AddLightWeightPolyline(points_array)
-        rect.Closed = True
+        rect = draw_symbol(model_space, symbol_type, x, y)
         rect.Layer = LAYER_EQUIPMENT
     except Exception as e:
-        print(f"CRITICAL: AddLightWeightPolyline failed: {e}")
+        print(f"CRITICAL: Symbol drawing failed for {name}: {e}")
         return None
 
-    # 2. Add text using MText (supports newlines and is more robust)
+    # 2. Add Text with Left Alignment
     try:
-        # Define the insertion point as a Variant array of doubles
-        insertion_point = win32com.client.VARIANT(pythoncom.VT_ARRAY | pythoncom.VT_R8, [float(x), float(y + 600), 0.0])
+        # Insertion point remains relative to the symbol
+        insertion_point = win32com.client.VARIANT(pythoncom.VT_ARRAY | pythoncom.VT_R8, [float(x), float(y - 300), 0.0])
         label_text = f"{name}\nPower: {power}"
         
-        # AddMText(InsertionPoint, Width, TextString)
-        # Width of 1000 is arbitrary, adjust if the text wraps weirdly
-        mtext = model_space.AddMText(insertion_point, 1000.0, label_text)
+        mtext = model_space.AddMText(insertion_point, 1500.0, label_text)
         mtext.Layer = LAYER_EQUIPMENT
-        mtext.Height = float(TEXT_HEIGHT) # Explicitly set height
+        mtext.Height = float(TEXT_HEIGHT)
+        
+        # AttachmentPoint 1 = Top Left (aligns text to the left)
+        mtext.AttachmentPoint = 1 
     except Exception as e:
         print(f"Warning: Could not add text: {e}")
     
